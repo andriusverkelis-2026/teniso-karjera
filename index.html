@@ -359,6 +359,7 @@ textarea{min-height:120px;resize:vertical;line-height:1.45}
   <div class="menu-list">
     <button onclick="exportExcel()">Eksportuoti į Excel<small>Vienetai, dvejetai, būsimi ir kontaktai atskiruose lapuose</small></button>
     <button onclick="exportData()">Eksportuoti duomenis (JSON)<small>Atsarginė kopija – išsaugok failą telefone ar debesyje</small></button>
+    <button onclick="openBackups()">Atkurti iš debesies atsarginės kopijos<small>Automatinės dienos kopijos Firebase</small></button>
     <button onclick="document.getElementById('impFile').click()">Importuoti duomenis (JSON)<small>Atkurti iš atsarginės kopijos</small></button>
     <button onclick="openRename()">Pervadinti turnyrą<small>Suvienodinti pavadinimą visuose matchuose</small></button>
     <button onclick="resetData()">Atstatyti pradinius duomenis<small>Grąžina duomenis iš Excel failo, ištrina pakeitimus</small></button>
@@ -366,6 +367,13 @@ textarea{min-height:120px;resize:vertical;line-height:1.45}
   </div>
   <input type="file" id="impFile" accept=".json,application/json" style="display:none" onchange="importData(this)">
   <div class="hint" id="storInfo"></div>
+</div></div>
+
+<!-- MODAL: backups -->
+<div class="ov" id="ovBackups"><div class="md">
+  <h2><span>Atsarginės kopijos</span><button onclick="closeOv('ovBackups')">Uždaryti</button></h2>
+  <div class="hint" style="margin-bottom:10px">Kopija daroma automatiškai kartą per dieną prieš pirmą tos dienos išsaugojimą. Atkūrimas sujungia kopiją su dabartiniais duomenimis – nieko neištrina, tik grąžina trūkstamus įrašus.</div>
+  <div id="bkList"><div class="empty">Kraunama…</div></div>
 </div></div>
 
 <!-- MODAL: rename -->
@@ -422,7 +430,32 @@ function photoPicked(inp){
 }
 function removePhoto(){ pendingPhoto=null; $('c_av').style.backgroundImage=''; $('c_av').textContent=initials($('c_vardas').value); $('c_photoDel').style.display='none'; }
 
-function normalize(d){ d=d||{}; return {matches:d.matches||[],future:d.future||[],contacts:d.contacts||[],doubles:d.doubles||[],applied:d.applied||[]}; }
+function normalize(d){ d=d||{}; return {matches:d.matches||[],future:d.future||[],contacts:d.contacts||[],doubles:d.doubles||[],applied:d.applied||[],deleted:d.deleted||[]}; }
+/* ---------- saugus sujungimas (kad vienas įrenginys neištrintų kito duomenų) ---------- */
+const COLLS=['matches','future','doubles','contacts'];
+function now(){ return new Date().toISOString(); }
+function stamp(r){ r.upd=now(); return r; }
+function tomb(id){ D.deleted=(D.deleted||[]).filter(x=>x.id!==id); D.deleted.push({id,t:now()}); }
+function sig(d){ return COLLS.map(c=>(d[c]||[]).map(r=>c+':'+r.id+':'+(r.upd||'')).sort().join('|')).join('#')+'#'+(d.deleted||[]).map(x=>x.id+':'+x.t).sort().join('|')+'#'+(d.applied||[]).slice().sort().join('|'); }
+function merge(a,b){
+  const out=normalize({});
+  const dels={}; [...(a.deleted||[]),...(b.deleted||[])].forEach(x=>{ if(!dels[x.id]||dels[x.id]<x.t) dels[x.id]=x.t; });
+  COLLS.forEach(c=>{
+    const m={};
+    [...(a[c]||[]),...(b[c]||[])].forEach(r=>{ if(!r||!r.id) return; const cur=m[r.id]; if(!cur||(r.upd||'')>(cur.upd||'')) m[r.id]=r; });
+    out[c]=Object.values(m).filter(r=>!(dels[r.id]&&dels[r.id]>(r.upd||'')));
+  });
+  out.deleted=Object.keys(dels).map(id=>({id,t:dels[id]}));
+  const cutoff=new Date(Date.now()-90*86400000).toISOString(); out.deleted=out.deleted.filter(x=>x.t>cutoff);
+  out.applied=[...new Set([...(a.applied||[]),...(b.applied||[])])];
+  return out;
+}
+function backupSnapshot(){
+  if(!docRef) return;
+  const day=today(); const key='tenis_karjera_bk_'+day;
+  try{ if(sessionStorage.getItem(key)) return; sessionStorage.setItem(key,'1'); }catch(e){}
+  docRef.collection('backups').doc(day).set({data:JSON.stringify(D),updated:now(),n:D.matches.length}).catch(()=>{});
+}
 /* Vienkartinis būsimų matchų įkėlimas (pridedama tik vieną kartą, pažymima D.applied) */
 const PENDING_FUTURE=[
  ['pf_tp2627_kalanta','Elvinas Kalanta','37062016563'],
@@ -444,7 +477,8 @@ function save(){
   try{ localStorage.setItem(KEY, JSON.stringify(D)); }catch(e){}
   if(docRef){
     setSync('Siunčiama…');
-    docRef.set(Object.assign({},D,{updated:new Date().toISOString()})).then(()=>setSync('Sinchronizuota '+new Date().toLocaleTimeString('lt-LT',{hour:'2-digit',minute:'2-digit'}))).catch(e=>{ setSync('Sinchronizacijos klaida'); toast('Nepavyko įrašyti į debesį: '+e.message); });
+    backupSnapshot();
+    docRef.set(Object.assign({},D,{updated:now()})).then(()=>setSync('Sinchronizuota '+new Date().toLocaleTimeString('lt-LT',{hour:'2-digit',minute:'2-digit'}))).catch(e=>{ setSync('Sinchronizacijos klaida'); toast('Nepavyko įrašyti į debesį: '+e.message); });
   }
 }
 function login(){
@@ -467,9 +501,12 @@ function startCloud(user){
     if(!snap.exists){
       if(first){ loadLocal(); applyPending(); save(); refreshAll(); } // pirmą kartą – įkelk vietinius / pradinius duomenis
     } else {
-      D=normalize(snap.data());
-      if(applyPending()){ save(); }
-      try{ localStorage.setItem(KEY, JSON.stringify(D)); }catch(e){}
+      const cloud=normalize(snap.data());
+      const merged=merge(D,cloud);
+      D=merged;
+      const changed=applyPending();
+      if(changed || sig(merged)!==sig(cloud)){ save(); }
+      else { try{ localStorage.setItem(KEY, JSON.stringify(D)); }catch(e){} }
       refreshAll();
       setSync(snap.metadata.hasPendingWrites?'Siunčiama…':(snap.metadata.fromCache?'Neprisijungta – rodoma vietinė kopija':'Sinchronizuota'));
     }
@@ -597,16 +634,16 @@ function saveMatch(){
   if(!g('turnyras')) return toast('Įvesk turnyrą');
   let rez=mRez||deriveRes(g('s1'),g('s2'),g('s3'));
   if(!rez) return toast('Pažymėk rezultatą');
-  const obj={id:g('id')||uid('m'),varzovas:g('varzovas'),tel:g('tel').replace(/\D/g,''),data:g('data'),kortai:g('kortai'),turnyras:g('turnyras'),div:g('div'),etapas:g('etapas'),s1:g('s1'),s2:g('s2'),s3:g('s3'),rez,pastabos:g('pastabos')};
+  const obj={upd:now(),id:g('id')||uid('m'),varzovas:g('varzovas'),tel:g('tel').replace(/\D/g,''),data:g('data'),kortai:g('kortai'),turnyras:g('turnyras'),div:g('div'),etapas:g('etapas'),s1:g('s1'),s2:g('s2'),s3:g('s3'),rez,pastabos:g('pastabos')};
   const i=D.matches.findIndex(x=>x.id===obj.id); if(i>=0) D.matches[i]=obj; else D.matches.push(obj);
   // propagate phone to same opponent
-  if(obj.tel) D.matches.forEach(x=>{ if(x.varzovas===obj.varzovas&&!x.tel) x.tel=obj.tel; });
+  if(obj.tel) D.matches.forEach(x=>{ if(x.varzovas===obj.varzovas&&!x.tel){ x.tel=obj.tel; stamp(x); } });
   const moved=!!fromFutureId;
-  if(fromFutureId){ D.future=D.future.filter(f=>f.id!==fromFutureId); fromFutureId=null; }
+  if(fromFutureId){ tomb(fromFutureId); D.future=D.future.filter(f=>f.id!==fromFutureId); fromFutureId=null; }
   save(); closeOv('ovMatch'); refreshAll();
   if(moved){ showView('matchai'); toast('Perkelta į sužaistus matchus'); } else toast('Išsaugota');
 }
-function deleteMatch(){ const id=$('m_id').value; if(!id||!confirm('Ištrinti šį matchą?')) return; D.matches=D.matches.filter(x=>x.id!==id); save(); closeOv('ovMatch'); refreshAll(); toast('Ištrinta'); }
+function deleteMatch(){ const id=$('m_id').value; if(!id||!confirm('Ištrinti šį matchą?')) return; tomb(id); D.matches=D.matches.filter(x=>x.id!==id); save(); closeOv('ovMatch'); refreshAll(); toast('Ištrinta'); }
 
 /* ---------- future ---------- */
 function dlInfo(dl){
@@ -648,11 +685,11 @@ function openFuture(id){
 function saveFuture(){
   const g=k=>$('f_'+k).value.trim();
   if(!g('varzovas')) return toast('Įvesk varžovo vardą');
-  const obj={id:g('id')||uid('f'),tipas:fTipas,varzovas:g('varzovas'),tel:fTipas==='dvejetai'?'':g('tel').replace(/\D/g,''),partneris:fTipas==='dvejetai'?g('partneris'):'',turnyras:g('turnyras'),deadline:g('deadline'),planData:g('planData'),laikas:g('laikas'),aikstynas:g('aikstynas'),mokejo:g('mokejo'),suma:g('suma'),pastabos:g('pastabos')};
+  const obj={upd:now(),id:g('id')||uid('f'),tipas:fTipas,varzovas:g('varzovas'),tel:fTipas==='dvejetai'?'':g('tel').replace(/\D/g,''),partneris:fTipas==='dvejetai'?g('partneris'):'',turnyras:g('turnyras'),deadline:g('deadline'),planData:g('planData'),laikas:g('laikas'),aikstynas:g('aikstynas'),mokejo:g('mokejo'),suma:g('suma'),pastabos:g('pastabos')};
   const i=D.future.findIndex(x=>x.id===obj.id); if(i>=0) D.future[i]=obj; else D.future.push(obj);
   save(); closeOv('ovFuture'); refreshAll(); toast('Išsaugota');
 }
-function deleteFuture(){ const id=$('f_id').value; if(!id||!confirm('Ištrinti būsimą matchą?')) return; D.future=D.future.filter(x=>x.id!==id); save(); closeOv('ovFuture'); refreshAll(); toast('Ištrinta'); }
+function deleteFuture(){ const id=$('f_id').value; if(!id||!confirm('Ištrinti būsimą matchą?')) return; tomb(id); D.future=D.future.filter(x=>x.id!==id); save(); closeOv('ovFuture'); refreshAll(); toast('Ištrinta'); }
 function futureToResult(id){
   id=id||$('f_id').value; const f=D.future.find(x=>x.id===id); if(!f) return;
   closeOv('ovFuture');
@@ -801,14 +838,14 @@ function saveDouble(){
   if(!g('varzovai')) return toast('Įvesk varžovų porą'); if(!g('data')) return toast('Įvesk datą'); if(!g('turnyras')) return toast('Įvesk turnyrą');
   const rez=dRez||deriveRes(g('s1'),g('s2'),g('s3'));
   if(!rez && !g('pastabos')) return toast('Pažymėk rezultatą arba įrašyk pastabą (pvz. b/ž)');
-  const obj={id:g('id')||uid('d'),varzovai:g('varzovai'),partneris:g('partneris'),data:g('data'),turnyras:g('turnyras'),vieta:g('vieta'),danga:g('danga'),s1:g('s1'),s2:g('s2'),s3:g('s3'),rez,pastabos:g('pastabos')};
+  const obj={upd:now(),id:g('id')||uid('d'),varzovai:g('varzovai'),partneris:g('partneris'),data:g('data'),turnyras:g('turnyras'),vieta:g('vieta'),danga:g('danga'),s1:g('s1'),s2:g('s2'),s3:g('s3'),rez,pastabos:g('pastabos')};
   const i=D.doubles.findIndex(x=>x.id===obj.id); if(i>=0) D.doubles[i]=obj; else D.doubles.push(obj);
   const moved=!!fromFutureIdD;
-  if(fromFutureIdD){ D.future=D.future.filter(f=>f.id!==fromFutureIdD); fromFutureIdD=null; }
+  if(fromFutureIdD){ tomb(fromFutureIdD); D.future=D.future.filter(f=>f.id!==fromFutureIdD); fromFutureIdD=null; }
   save(); closeOv('ovDouble'); refreshAll();
   if(moved){ showView('dvej'); toast('Perkelta į dvejetų matchus'); } else toast('Išsaugota');
 }
-function deleteDouble(){ const id=$('d_id').value; if(!id||!confirm('Ištrinti šį dvejetų matchą?')) return; D.doubles=D.doubles.filter(x=>x.id!==id); save(); closeOv('ovDouble'); refreshAll(); toast('Ištrinta'); }
+function deleteDouble(){ const id=$('d_id').value; if(!id||!confirm('Ištrinti šį dvejetų matchą?')) return; tomb(id); D.doubles=D.doubles.filter(x=>x.id!==id); save(); closeOv('ovDouble'); refreshAll(); toast('Ištrinta'); }
 
 /* ---------- contacts ---------- */
 $('cSearch').addEventListener('input',renderContacts);
@@ -836,15 +873,15 @@ function openContact(name){
 function saveContact(){
   const v=$('c_vardas').value.trim(), t=$('c_tel').value.replace(/\D/g,''), p=$('c_pastabos').value.trim(), orig=$('c_vardas').dataset.orig, id=$('c_id').value;
   if(!v) return toast('Įvesk vardą');
-  if(orig){ D.matches.forEach(m=>{ if(m.varzovas===orig){ m.varzovas=v; if(t) m.tel=t; } }); D.future.forEach(f=>{ if(f.varzovas===orig){ f.varzovas=v; if(t) f.tel=t; } });
+  if(orig){ D.matches.forEach(m=>{ if(m.varzovas===orig){ m.varzovas=v; if(t) m.tel=t; stamp(m); } }); D.future.forEach(f=>{ if(f.varzovas===orig){ f.varzovas=v; if(t) f.tel=t; stamp(f); } });
     if(orig!==v && photo(orig) && pendingPhoto===undefined){ const old=photo(orig); setPhoto(orig,null); setPhoto(v,old); } }
   if(pendingPhoto!==undefined){ if(orig&&orig!==v) setPhoto(orig,null); setPhoto(v,pendingPhoto); pendingPhoto=undefined; }
   const i=D.contacts.findIndex(x=>x.id===id||x.vardas===orig);
-  const obj={id:id||uid('c'),vardas:v,tel:t,pastabos:p};
+  const obj={upd:now(),id:id||uid('c'),vardas:v,tel:t,pastabos:p};
   if(i>=0) D.contacts[i]=obj; else D.contacts.push(obj);
   save(); closeOv('ovContact'); refreshAll(); toast('Išsaugota');
 }
-function deleteContact(){ const id=$('c_id').value; if(!id||!confirm('Ištrinti kontaktą?')) return; D.contacts=D.contacts.filter(x=>x.id!==id); save(); closeOv('ovContact'); refreshAll(); }
+function deleteContact(){ const id=$('c_id').value; if(!id||!confirm('Ištrinti kontaktą?')) return; tomb(id); D.contacts=D.contacts.filter(x=>x.id!==id); save(); closeOv('ovContact'); refreshAll(); }
 
 /* ---------- SMS ---------- */
 let selMode=false; const selSet=new Set(); let smsRcp=[];
@@ -890,12 +927,22 @@ function exportData(){
 }
 function importData(inp){
   const f=inp.files[0]; if(!f) return; const r=new FileReader();
-  r.onload=()=>{ try{ const d=JSON.parse(r.result); if(!Array.isArray(d.matches)) throw new Error('blogas formatas'); if(!confirm(`Importuoti ${d.matches.length} matchų? Dabartiniai duomenys bus pakeisti.`)) return; D=normalize(d); save(); closeOv('ovMenu'); refreshAll(); toast('Importuota'); }catch(e){ toast('Nepavyko importuoti: '+e.message); } inp.value=''; };
+  r.onload=()=>{ try{ const d=JSON.parse(r.result); if(!Array.isArray(d.matches)) throw new Error('blogas formatas'); if(!confirm(`Importuoti ${d.matches.length} matchų? Dabartiniai duomenys bus pakeisti.`)) return; const nd=normalize(d); const ts=now(); COLLS.forEach(c=>nd[c].forEach(r=>r.upd=ts)); COLLS.forEach(c=>D[c].forEach(r=>{ if(!nd[c].some(x=>x.id===r.id)) tomb(r.id); })); nd.deleted=D.deleted; D=nd; save(); closeOv('ovMenu'); refreshAll(); toast('Importuota'); }catch(e){ toast('Nepavyko importuoti: '+e.message); } inp.value=''; };
   r.readAsText(f);
 }
-function resetData(){ if(!confirm('Atstatyti pradinius duomenis iš Excel? Visi vėliau įvesti matchai bus ištrinti.')) return; D=JSON.parse(JSON.stringify(SEED)); save(); closeOv('ovMenu'); refreshAll(); toast('Atstatyta'); }
+function resetData(){ if(!confirm('Atstatyti pradinius duomenis iš Excel? Visi vėliau įvesti matchai bus ištrinti.')) return; const dels=[]; COLLS.forEach(c=>D[c].forEach(r=>dels.push(r.id))); D=normalize(JSON.parse(JSON.stringify(SEED))); const ts=now(); dels.forEach(id=>{ if(!COLLS.some(c=>D[c].some(x=>x.id===id))) D.deleted.push({id,t:ts}); }); COLLS.forEach(c=>D[c].forEach(r=>r.upd=ts)); save(); closeOv('ovMenu'); refreshAll(); toast('Atstatyta'); }
+function openBackups(){
+  closeOv('ovMenu'); if(!docRef) return toast('Neprisijungta prie Firebase'); openOv('ovBackups');
+  docRef.collection('backups').get().then(qs=>{ const rows=[]; qs.forEach(d=>rows.push({id:d.id,n:d.data().n,upd:d.data().updated})); rows.sort((a,b)=>b.id.localeCompare(a.id));
+    $('bkList').innerHTML=rows.length?rows.map(r=>`<div class="rcp"><span>${r.id}<br><small style="color:var(--mute)">${r.n} vienetų matchų</small></span><a href="#" onclick="restoreBackup('${r.id}');return false">Atkurti</a></div>`).join(''):'<div class="empty">Kopijų dar nėra – jos atsiras nuo šios versijos.</div>';
+  }).catch(e=>{ $('bkList').innerHTML='<div class="empty">Klaida: '+esc(e.message)+'</div>'; });
+}
+function restoreBackup(id){
+  if(!confirm('Sujungti kopiją '+id+' su dabartiniais duomenimis?')) return;
+  docRef.collection('backups').doc(id).get().then(d=>{ const bk=normalize(JSON.parse(d.data().data)); const before=sig(D); bk.deleted=[]; D=merge(D,bk); if(sig(D)===before) toast('Kopijoje nieko naujo nėra'); else { save(); refreshAll(); toast('Atkurta'); } closeOv('ovBackups'); }).catch(e=>toast('Nepavyko: '+e.message));
+}
 function openRename(){ closeOv('ovMenu'); fillSelect('r_from',tournaments(),'– pasirink –'); $('r_to').value=''; openOv('ovRename'); }
-function doRename(){ const a=$('r_from').value, b=$('r_to').value.trim(); if(!a||!b) return toast('Pasirink turnyrą ir įvesk naują pavadinimą'); let n=0; D.matches.forEach(m=>{ if(m.turnyras===a){ m.turnyras=b; n++; } }); D.future.forEach(f=>{ if(f.turnyras===a) f.turnyras=b; }); save(); closeOv('ovRename'); refreshAll(); toast(`Pervadinta ${n} matchų`); }
+function doRename(){ const a=$('r_from').value, b=$('r_to').value.trim(); if(!a||!b) return toast('Pasirink turnyrą ir įvesk naują pavadinimą'); let n=0; D.matches.forEach(m=>{ if(m.turnyras===a){ m.turnyras=b; n++; stamp(m); } }); D.future.forEach(f=>{ if(f.turnyras===a){ f.turnyras=b; stamp(f); } }); save(); closeOv('ovRename'); refreshAll(); toast(`Pervadinta ${n} matchų`); }
 
 /* ---------- init ---------- */
 loadLocal(); refreshAll();
