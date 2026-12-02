@@ -463,14 +463,47 @@ const PENDING_FUTURE=[
  ['pf_tp2627_fernandez','Jose Maria Fernandez','37069435377'],
  ['pf_tp2627_maciulaitis','Rokas Mačiulaitis','37064172039']
 ].map(([id,v,t])=>({id,tipas:'vienetai',varzovas:v,tel:t,partneris:'',turnyras:'TP žiema 2026/27',deadline:'2027-01-04',planData:'',laikas:'',aikstynas:'',mokejo:'',suma:'',pastabos:'PROSPORT.LT – ŽIEMA \'26, Vilnius · Grupės · Vienetai (vyrai) · Hard'}));
+/* Vienkartinis trūkstamų matchų įkėlimas iš tenisonamai.lt (2026-12-02) */
+const TN_S='TNL – tenisonamai.lt';
+const PENDING_MATCHES=[
+ ['pm_tn_novicki','Ernest Novicki','2026-01-12','BT','TN žiema 2025/26','3','T grupė','6:4','4:6','10:8','W'],
+ ['pm_tn_visockas','Jonas Visockas','2026-01-16','SEB','TN žiema 2025/26','3','T grupė','7:5','5:7','10:7','W'],
+ ['pm_tn_matkevicius','Laurynas Matkevicius','2026-08-01','SEB','Olybet vasara 2026','3','2 ratas','6:4','6:3','','W'],
+ ['pm_tn_puisys','Kęstutis Puišys','2026-09-17','SEB','Rewo ruduo 2026','3','','6:1','6:2','','W'],
+ ['pm_tn_vezelis','Domas Vėželis','2026-09-29','SEB','Rewo ruduo 2026','3','','6:7(6:8)','6:2','10:3','W'],
+ ['pm_tn_janusauskas','Jonas Janušauskas','2026-10-11','SEB','Rewo ruduo 2026','3','','6:1','6:2','','W'],
+ ['pm_tn_rastenis','Darius Rastenis','2026-10-28','SEB','Rewo ruduo 2026','3','','1:6','1:6','','L'],
+ ['pm_tn_valutis','Dominykas Valutis','2026-11-09','SEB','Rewo ruduo 2026','3','','6:4','7:6(7:4)','','W'],
+ ['pm_tn_ogievich2','Dmitry Ogievich','2026-11-19','Teniso erdvė','Rewo ruduo 2026','3','','6:3','6:1','','W']
+].map(([id,v,data,k,tu,dv,et,s1,s2,s3,rez])=>({id,varzovas:v,tel:'',data,kortai:k,turnyras:tu,div:dv,etapas:et,s1,s2,s3,rez,pastabos:TN_S,upd:'2026-12-02T00:00:00.000Z'}));
+const PENDING_DOUBLES=[
+ ['pd_tn_brazaitis','2026-09-21','SEB arena','Kilimas','Ž. Brazaitis / R. Pečiulis','7:5','4:6','11:9','W','I grupė'],
+ ['pd_tn_danilovas','2026-10-01','SEB arena','Kilimas','A. Danilovas / M. Boguševičius','3:6','6:2','7:10','L','I grupė'],
+ ['pd_tn_versekys','2026-10-06','SEB arena','Akrilas','M. Veršekys / R. Kuzminskas','4:6','6:4','10:7','W','I grupė'],
+ ['pd_tn_tamosaitis','2026-10-07','SEB arena','Akrilas','G. Tamosaitis / D. Skunčikas','6:0','6:3','','W','I grupė'],
+ ['pd_tn_staskauskas','2026-10-29','SEB arena','Akrilas','R. Staškauskas / T. Žemgulys','7:5','4:6','7:10','L','Pagrindinė 1 ratas'],
+ ['pd_tn_kulikauskas','2026-11-04','SEB arena','Akrilas','A. Kulikauskas / L. Ambrasas','6:7(2:7)','2:6','','L','Paguoda 1 ratas']
+].map(([id,data,vieta,danga,v,s1,s2,s3,rez,et])=>({id,data,turnyras:'Olybet ruduo 2026',vieta,danga,partneris:'V. Bražinskas',varzovai:v,s1,s2,s3,rez,pastabos:et+' · '+TN_S,upd:'2026-12-02T00:00:00.000Z'}));
+const PENDING_FUTURE2=[
+ ['pf_oz2627_zulys','Ridas Zulys'],
+ ['pf_oz2627_pilypas','Ernestas Pilypas'],
+ ['pf_oz2627_seskevicius','Julius Šeškevičius'],
+ ['pf_oz2627_zinkevicius','Vytautas Zinkevičius'],
+ ['pf_oz2627_kamarauskas','Domas Kamarauskas']
+].map(([id,v])=>({id,tipas:'vienetai',varzovas:v,tel:'',partneris:'',turnyras:'Olybet žiema 2026/27',deadline:'2027-01-15',planData:'',laikas:'',aikstynas:'',mokejo:'',suma:'',pastabos:'Žiema 2027, remiamas OlyBet · 2 divizionas · F grupė',upd:'2026-12-02T00:00:00.000Z'}));
 function applyPending(){
-  let ch=false;
-  PENDING_FUTURE.forEach(f=>{ if(D.applied.includes(f.id)) return; D.applied.push(f.id); ch=true; if(!D.future.some(x=>x.id===f.id)) D.future.push(Object.assign({},f)); });
+  D=normalize(D); let ch=false;
+  const dels=new Set((D.deleted||[]).map(x=>x.id));
+  const put=(coll,f)=>{ if(D.applied.includes(f.id)) return; D.applied.push(f.id); ch=true; if(dels.has(f.id)) return; if(!D[coll].some(x=>x.id===f.id)) D[coll].push(Object.assign({},f)); };
+  PENDING_FUTURE.forEach(f=>put('future',f));
+  PENDING_FUTURE2.forEach(f=>put('future',f));
+  PENDING_MATCHES.forEach(f=>put('matches',f));
+  PENDING_DOUBLES.forEach(f=>put('doubles',f));
   return ch;
 }
 function loadLocal(){
   try{ const s=localStorage.getItem(KEY); if(s){ D=normalize(JSON.parse(s)); return true; } }catch(e){}
-  D=JSON.parse(JSON.stringify(SEED)); return false;
+  D=normalize(JSON.parse(JSON.stringify(SEED))); return false;
 }
 function setSync(t){ $('syncInfo').textContent=t; }
 function save(){
