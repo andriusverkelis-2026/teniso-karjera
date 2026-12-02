@@ -98,6 +98,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--court2);outline-
 .cal .dots i{width:6px;height:6px;border-radius:50%;display:block}
 .dot-W{background:var(--win)}.dot-L{background:var(--loss)}.dot-P{background:var(--plan)}.dot-D{background:#E0A100}.dot-R{background:#7B4FB5}
 .m.R{border-left-color:#7B4FB5}.rz-tag{background:#7B4FB5!important}.rz-old{opacity:.55}
+.rz-opt{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;background:#fff}.rz-opt small{display:block;color:var(--mute);font-size:12px}
+.rz-who{color:var(--court);font-weight:600}
 .rz-info{font-size:12px;color:var(--mute);margin:-2px 0 10px}
 .legend{display:flex;gap:14px;font-size:12px;color:var(--mute);margin:10px 2px;flex-wrap:wrap}
 .legend span{display:flex;align-items:center;gap:5px}.legend i{width:8px;height:8px;border-radius:50%;display:inline-block}
@@ -343,6 +345,13 @@ textarea{min-height:120px;resize:vertical;line-height:1.45}
 </div></div>
 
 <!-- MODAL: sms -->
+<div class="ov" id="ovRez"><div class="md">
+  <h2><span>SEB rezervacija</span><button onclick="closeOv('ovRez')">Uždaryti</button></h2>
+  <div id="rzHead" style="font-weight:700;font-size:16px;margin-bottom:4px"></div>
+  <div id="rzSub" style="color:var(--mute);font-size:13px;margin-bottom:12px"></div>
+  <div id="rzBody"></div>
+</div></div>
+
 <div class="ov" id="ovSms"><div class="md">
   <h2><span>SMS žinutė</span><button onclick="closeOv('ovSms')">Uždaryti</button></h2>
   <div class="fg"><label>Tekstas (galima naudoti {vardas}, {turnyras}, {data}, {aikstynas})</label><textarea id="s_text" style="min-height:90px"></textarea></div>
@@ -715,6 +724,7 @@ function saveFuture(){
   const g=k=>$('f_'+k).value.trim();
   if(!g('varzovas')) return toast('Įvesk varžovo vardą');
   const obj={upd:now(),id:g('id')||uid('f'),tipas:fTipas,varzovas:g('varzovas'),tel:fTipas==='dvejetai'?'':g('tel').replace(/\D/g,''),partneris:fTipas==='dvejetai'?g('partneris'):'',turnyras:g('turnyras'),deadline:g('deadline'),planData:g('planData'),laikas:g('laikas'),aikstynas:g('aikstynas'),mokejo:g('mokejo'),suma:g('suma'),pastabos:g('pastabos')};
+  { const old=D.future.find(x=>x.id===obj.id); if(old&&old.rezId) obj.rezId=old.rezId; }
   const i=D.future.findIndex(x=>x.id===obj.id); if(i>=0) D.future[i]=obj; else D.future.push(obj);
   save(); closeOv('ovFuture'); refreshAll(); toast('Išsaugota');
 }
@@ -785,7 +795,50 @@ function rzRow(r){
   const wd=r.data?WD[new Date(r.data+'T12:00').getDay()]:'';
   const t=[r.laikas,r.iki].filter(Boolean).join('–');
   const sub=[r.aikstynas||'SEB arena',r.kortas,r.kaina?(r.kaina+' €'):'',r.busena].filter(Boolean).map(esc).join(' · ');
-  return `<div class="m R ${old?'rz-old':''}"><div class="who">📅 ${esc(fmtD(r.data))} ${esc(wd)} <b class="num">${esc(t)}</b></div><div class="sub">${sub}</div><div class="score"><small class="rz-tag">SEB</small></div></div>`;
+  const f=rzLinked(r);
+  return `<div class="m R ${old?'rz-old':''}" onclick="openRez('${esc(r.id)}')"><div class="who">📅 ${esc(fmtD(r.data))} ${esc(wd)} <b class="num">${esc(t)}</b></div><div class="sub">${sub}</div>${f?`<div class="sub rz-who">👤 ${esc(f.varzovas)}${f.turnyras?' · '+esc(f.turnyras):''}</div>`:(old?'':'<div class="sub" style="color:#E0A100">Varžovas nepriskirtas – spausk</div>')}<div class="score"><small class="rz-tag">SEB</small></div></div>`;
+}
+const MONG=['sausio','vasario','kovo','balandžio','gegužės','birželio','liepos','rugpjūčio','rugsėjo','spalio','lapkričio','gruodžio'];
+const WDL=['sekmadienis','pirmadienis','antradienis','trečiadienis','ketvirtadienis','penktadienis','šeštadienis'];
+function rzLinked(r){ return D.future.find(f=>f.rezId===r.id) || null; }
+function rzById(id){ return (RZ.items||[]).find(x=>String(x.id)===String(id)); }
+function rzTime(r){ return [r.laikas,r.iki].filter(Boolean).join('–'); }
+function rzWhenText(r){ const d=new Date(r.data+'T12:00'); const m=MONG[d.getMonth()]; return `${m[0].toUpperCase()+m.slice(1)} ${d.getDate()} d. (${WDL[d.getDay()]}) ${r.laikas||''}`.trim(); }
+function rzPlace(r){ return ['SEB arena',r.kortas].filter(Boolean).join(', '); }
+function openRez(id){
+  const r=rzById(id); if(!r) return;
+  $('rzHead').textContent=`${fmtD(r.data)} ${WD[new Date(r.data+'T12:00').getDay()]} ${rzTime(r)}`;
+  $('rzSub').textContent=[rzPlace(r), r.kaina?r.kaina+' €':''].filter(Boolean).join(' · ');
+  const f=rzLinked(r);
+  let h='';
+  if(f){
+    h+=`<div class="sect" style="margin-top:0">Varžovas</div><div class="rz-opt" style="cursor:default">${f.tipas==='dvejetai'?'':avatar(f.varzovas,'sm')}<span>${esc(f.varzovas)}<small>${esc([f.turnyras,f.tel?fmtTel(f.tel):''].filter(Boolean).join(' · '))}</small></span></div>`;
+    h+=`<div class="btns">${f.tel?`<button class="btn-p" onclick="rzSms('${esc(r.id)}')">Siųsti SMS</button>`:''}<button onclick="rzUnlink('${esc(r.id)}')">Atsieti</button></div>`;
+    h+=`<div class="sect">Pakeisti varžovą</div>`;
+  } else h+=`<div class="sect" style="margin-top:0">Pasirink varžovą iš būsimų matchų</div>`;
+  const list=D.future.filter(x=>x!==f).sort((a,b)=>(a.deadline||'9999').localeCompare(b.deadline||'9999'));
+  h+=list.length?list.map(x=>`<button class="rz-opt" onclick="rzLink('${esc(r.id)}','${x.id}')">${x.tipas==='dvejetai'?'':avatar(x.varzovas,'sm')}<span>${esc(x.varzovas)}${x.tipas==='dvejetai'?' <span style="font-size:11px;color:var(--plan)">dvejetai</span>':''}<small>${esc([x.turnyras,x.deadline?'deadline '+fmtD(x.deadline):'',x.rezId?'jau turi kitą rezervaciją':(x.planData?'suplanuota '+fmtD(x.planData):'')].filter(Boolean).join(' · '))}</small></span></button>`).join('')
+    :'<div class="empty">Būsimų matchų nėra. Pridėk juos skirtuke „Būsimi“.</div>';
+  $('rzBody').innerHTML=h; openOv('ovRez');
+}
+function rzLink(rid,fid){
+  const r=rzById(rid), f=D.future.find(x=>x.id===fid); if(!r||!f) return;
+  D.future.forEach(x=>{ if(x.rezId===rid && x!==f){ x.rezId=''; x.planData=''; x.laikas=''; x.aikstynas=''; x.upd=now(); } });
+  Object.assign(f,{rezId:rid, planData:r.data, laikas:rzTime(r), aikstynas:rzPlace(r), suma:f.suma||(r.kaina?String(r.kaina):''), upd:now()});
+  save(); refreshAll(); toast('Priskirta: '+f.varzovas);
+  if(f.tel) rzSms(rid); else openRez(rid);
+}
+function rzUnlink(rid){
+  const f=D.future.find(x=>x.rezId===rid); if(!f) return;
+  Object.assign(f,{rezId:'', planData:'', laikas:'', aikstynas:'', upd:now()});
+  save(); refreshAll(); openRez(rid); toast('Atsieta');
+}
+function rzSms(rid){
+  const r=rzById(rid), f=D.future.find(x=>x.rezId===rid); if(!r||!f) return;
+  closeOv('ovRez');
+  const when=rzWhenText(r)+(r.iki?'–'+r.iki:'');
+  openSms([{vardas:f.varzovas,tel:f.tel,turnyras:f.turnyras,data:when,aikstynas:rzPlace(r)}],
+    'Labas, {vardas}! Rezervavau kortą'+(f.turnyras?' mūsų {turnyras} matchui':'')+': {data}, {aikstynas}. Tinka?');
 }
 function renderRez(){
   if(!$('rzList')) return;
@@ -943,7 +996,8 @@ function updSel(){ $('selCount').textContent=`${selSet.size} pasirinkta`; }
 function cTap(el){ const n=el.dataset.n; if(!selMode) return openContact(n); if(!el.dataset.t) return toast('Šis kontaktas neturi numerio'); if(selSet.has(n)) selSet.delete(n); else selSet.add(n); el.classList.toggle('sel',selSet.has(n)); updSel(); }
 function selAll(){ const q=$('cSearch').value.trim().toLowerCase(); allContacts().filter(c=>c.tel&&(!q||c.vardas.toLowerCase().includes(q))).forEach(c=>selSet.add(c.vardas)); renderContacts(); updSel(); }
 function smsNum(t){ t=String(t||'').replace(/\D/g,''); return t.startsWith('370')?'+'+t:t; }
-function fill(tpl,r){ return tpl.replace(/\{vardas\}/g,(r.vardas||'').split(' ')[0]).replace(/\{turnyras\}/g,r.turnyras||'').replace(/\{data\}/g,r.data||'').replace(/\{aikstynas\}/g,r.aikstynas||''); }
+function smsName(v){ v=String(v||'').trim(); const w=v.split(' ')[0]; return w.endsWith('.')?v:w; }
+function fill(tpl,r){ return tpl.replace(/\{vardas\}/g,smsName(r.vardas)).replace(/\{turnyras\}/g,r.turnyras||'').replace(/\{data\}/g,r.data||'').replace(/\{aikstynas\}/g,r.aikstynas||''); }
 function openSms(rcps,tpl){
   smsRcp=rcps.filter(r=>r.tel); if(!smsRcp.length) return toast('Nė vienas pasirinktas kontaktas neturi numerio');
   $('s_text').value=tpl; renderSmsList(); $('s_group').style.display=smsRcp.length>1?'':'none'; openOv('ovSms');
