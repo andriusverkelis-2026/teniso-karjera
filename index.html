@@ -465,11 +465,19 @@ const PENDING_FUTURE=[
 ].map(([id,v,t])=>({id,tipas:'vienetai',varzovas:v,tel:t,partneris:'',turnyras:'TP žiema 2026/27',deadline:'2027-01-04',planData:'',laikas:'',aikstynas:'',mokejo:'',suma:'',pastabos:'PROSPORT.LT – ŽIEMA \'26, Vilnius · Grupės · Vienetai (vyrai) · Hard'}));
 /* 2026-12-02 įkelti tenisonamai.lt įrašai pasirodė dublikatai – pašalinami vieną kartą */
 const REMOVE_IDS=['pm_tn_novicki','pm_tn_visockas','pm_tn_matkevicius','pm_tn_puisys','pm_tn_vezelis','pm_tn_janusauskas','pm_tn_rastenis','pm_tn_valutis','pm_tn_ogievich2','pd_tn_brazaitis','pd_tn_danilovas','pd_tn_versekys','pd_tn_tamosaitis','pd_tn_staskauskas','pd_tn_kulikauskas','pf_oz2627_zulys','pf_oz2627_pilypas','pf_oz2627_seskevicius','pf_oz2627_zinkevicius','pf_oz2627_kamarauskas'];
+const PENDING_FUTURE2=[
+ ['pf_ozw2627_zulys','Ridas Zulys'],
+ ['pf_ozw2627_pilypas','Ernestas Pilypas'],
+ ['pf_ozw2627_seskevicius','Julius Šeškevičius'],
+ ['pf_ozw2627_zinkevicius','Vytautas Zinkevičius'],
+ ['pf_ozw2627_kamarauskas','Domas Kamarauskas']
+].map(([id,v])=>({id,tipas:'vienetai',varzovas:v,tel:'',partneris:'',turnyras:'Olybet žiema 2026/27',deadline:'2027-01-15',planData:'',laikas:'',aikstynas:'',mokejo:'',suma:'',pastabos:'Žiema 2027, remiamas OlyBet · 2 divizionas · F grupė',upd:'2026-12-02T12:00:00.000Z'}));
 function applyPending(){
   D=normalize(D); let ch=false;
   const dels=new Set((D.deleted||[]).map(x=>x.id));
-  const put=(coll,f)=>{ if(D.applied.includes(f.id)) return; D.applied.push(f.id); ch=true; if(dels.has(f.id)) return; if(!D[coll].some(x=>x.id===f.id)) D[coll].push(Object.assign({},f)); };
+  const put=(coll,f)=>{ if(D.applied.includes(f.id)) return; D.applied.push(f.id); ch=true; if(dels.has(f.id)) return; if(D[coll].some(x=>x.id===f.id)) return; if(coll==='future'&&D.future.some(x=>x.varzovas===f.varzovas&&x.turnyras===f.turnyras)) return; D[coll].push(Object.assign({},f)); };
   PENDING_FUTURE.forEach(f=>put('future',f));
+  PENDING_FUTURE2.forEach(f=>put('future',f));
   const rm=new Set(REMOVE_IDS);
   COLLS.forEach(c=>{ const before=D[c].length; D[c]=D[c].filter(r=>!rm.has(r.id)); if(D[c].length!==before) ch=true; });
   if(!D.applied.includes('rm_tn_2026_12_02')){ D.applied.push('rm_tn_2026_12_02'); REMOVE_IDS.forEach(id=>tomb(id)); ch=true; }
