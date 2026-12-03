@@ -796,7 +796,7 @@ function rzRow(r){
   const t=[r.laikas,r.iki].filter(Boolean).join('–');
   const sub=[r.aikstynas||'SEB arena',r.kortas,r.kaina?(r.kaina+' €'):'',r.busena].filter(Boolean).map(esc).join(' · ');
   const f=rzLinked(r);
-  return `<div class="m R ${old?'rz-old':''}" onclick="openRez('${esc(r.id)}')"><div class="who">📅 ${esc(fmtD(r.data))} ${esc(wd)} <b class="num">${esc(t)}</b></div><div class="sub">${sub}</div>${f?`<div class="sub rz-who">👤 ${esc(f.varzovas)}${f.turnyras?' · '+esc(f.turnyras):''}</div>`:(old?'':'<div class="sub" style="color:#E0A100">Varžovas nepriskirtas – spausk</div>')}<div class="score"><small class="rz-tag">SEB</small></div></div>`;
+  return `<div class="m R ${old?'rz-old':''}" onclick="openRez('${esc(r.id)}')"><div class="who">📅 ${esc(fmtD(r.data))} ${esc(wd)} <b class="num">${esc(t)}</b></div><div class="sub">${sub}</div>${f?`<div class="sub rz-who">👤 ${esc(f.varzovas)}${f.turnyras?' · '+esc(f.turnyras):''}</div>`:(old?'':'<div class="sub" style="color:#E0A100">Varžovas nepriskirtas – spausk</div>')}<div class="score"><small class="rz-tag">${r.aikstynas==='BSPORT'?'BSPORT':'SEB'}</small></div></div>`;
 }
 const MONG=['sausio','vasario','kovo','balandžio','gegužės','birželio','liepos','rugpjūčio','rugsėjo','spalio','lapkričio','gruodžio'];
 const WDL=['sekmadienis','pirmadienis','antradienis','trečiadienis','ketvirtadienis','penktadienis','šeštadienis'];
